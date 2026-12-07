@@ -97,6 +97,10 @@ class ServerApplicationTests {
         var retry = register("Alice", callbackUrl + "/alice");
         assertEquals(aliceToken, retry.getHeaders().getFirst(HttpHeaders.AUTHORIZATION));
         assertEquals(alice.getBody(), retry.getBody());
+        for (var callback : List.of(callbackUrl + "/other", callbackUrl + "/alice")) {
+            var taken = assertThrows(RestClientResponseException.class, () -> register("aLiCe", callback));
+            assertEquals(409, taken.getStatusCode().value(), "Names are unique regardless of case");
+        }
 
         var bob = register("Bob", callbackUrl + "/bob");
         String bobToken = bob.getHeaders().getFirst(HttpHeaders.AUTHORIZATION);

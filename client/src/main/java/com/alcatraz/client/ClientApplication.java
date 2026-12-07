@@ -81,15 +81,8 @@ public final class ClientApplication {
      * @return local interface address
      */
     private static String detectHost(URI server) throws Exception {
-        var address = InetAddress.getByName(server.getHost());
-        if (address.isLoopbackAddress()) return address.getHostAddress();
-        try (var socket = new DatagramSocket()) {
-            socket.connect(address, server.getPort() > 0 ? server.getPort() : 80);
-            var local = socket.getLocalAddress();
-            if (local.isAnyLocalAddress()) {
-                throw new IllegalArgumentException("Cannot detect callback host; set --callback-host=LAN-IP");
-            }
-            return local.getHostAddress();
-        }
+        String local = LocalAddress.toward(InetAddress.getByName(server.getHost()), server.getPort());
+        if (local == null) throw new IllegalArgumentException("Cannot detect callback host; set --callback-host=LAN-IP");
+        return local;
     }
 }

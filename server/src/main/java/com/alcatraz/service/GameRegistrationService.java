@@ -53,7 +53,8 @@ public class GameRegistrationService {
                 game = GameState.waiting(gameId); // ???
             }
             RegisteredPlayer existing = game.player(name);
-            if (existing != null && existing.callbackUrl().equals(callbackUrl)) {
+            // Only an exact repeat (same spelling and URL) is a retry; "alice" vs "Alice" is a conflict.
+            if (existing != null && existing.name().equals(name) && existing.callbackUrl().equals(callbackUrl)) {
                 return new RegistrationResult(existing.token(), new RegisterResponse(game.publicPlayers()));
             }
             requireGameNotStarted(game);

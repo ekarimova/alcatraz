@@ -12,6 +12,8 @@ final class RegistrationClient {
     private final List<String> servers;
     private final Duration timeout;
     private int preferred;
+    private volatile String current;
+    private volatile boolean unreachable;
 
     /**
      * Stores registration server addresses and the request timeout.
@@ -23,6 +25,23 @@ final class RegistrationClient {
         this.http = http;
         this.servers = List.copyOf(servers);
         this.timeout = timeout;
+    }
+
+    /**
+     * Lists the configured registration servers.
+     * @return base URLs in configured order
+     */
+    List<String> servers() {
+        return servers;
+    }
+
+    /**
+     * Describes the server that answered the last request, i.e. the current primary.
+     * @return its base URL, or a short explanation when none answered
+     */
+    String currentServer() {
+        if (unreachable) return "none reachable" + (current == null ? "" : " (last: " + current + ")");
+        return current == null ? "not contacted yet" : current;
     }
 
     /**
@@ -88,6 +107,9 @@ final class RegistrationClient {
                     failure = new IOException("Registration servers are synchronizing; retrying");
                     continue;
                 }
+                // Only the primary answers with something other than 503.
+                current = servers.get(index);
+                unreachable = false;
                 if (response.statusCode() < 200 || response.statusCode() >= 300) {
                     String message = "Registration request failed (HTTP " + response.statusCode() + ")";
                     try {
@@ -103,6 +125,7 @@ final class RegistrationClient {
                 failure = e;
             }
         }
+        unreachable = true;
         throw new IOException("No registration server is available; retrying", failure);
     }
 

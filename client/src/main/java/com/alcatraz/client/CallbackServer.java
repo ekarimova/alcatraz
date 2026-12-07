@@ -48,18 +48,25 @@ final class CallbackServer implements AutoCloseable {
         String message = "";
         try {
             String path = exchange.getRequestURI().getPath();
-            if (!path.equals("/move") && !path.equals("/gameStarted")) {
+            if (!path.equals("/move") && !path.equals("/gameStarted") && !path.equals("/address")) {
                 throw new RequestException(404, "Endpoint not found");
             }
             if (!exchange.getRequestMethod().equals("POST")) throw new RequestException(405, "Use POST");
             byte[] body = exchange.getRequestBody().readAllBytes();
-            Object payload = path.equals("/move") ? ClientHttp.JSON.readValue(body, MovePayload.class)
-                    : ClientHttp.JSON.readValue(body, GameStartedPayload.class);
+            Object payload = switch (path) {
+                case "/move" -> ClientHttp.JSON.readValue(body, MovePayload.class);
+                case "/address" -> ClientHttp.JSON.readValue(body, AddressPayload.class);
+                default -> ClientHttp.JSON.readValue(body, GameStartedPayload.class);
+            };
             var task = new FutureTask<Void>(() -> {
                 var current = session.get();
                 if (current == null) throw new RequestException(404, "Game not found");
-                if (path.equals("/move")) current.receive((MovePayload) payload);
-                else current.initialize((GameStartedPayload) payload);
+                switch (payload) {
+                    case MovePayload move -> current.receive(move);
+                    case AddressPayload address -> current.receiveAddress(address);
+                    case GameStartedPayload start -> current.initialize(start);
+                    default -> throw new IllegalStateException();
+                }
                 return null;
             });
             SwingUtilities.invokeLater(task);

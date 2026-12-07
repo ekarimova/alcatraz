@@ -16,6 +16,7 @@ final class LobbyWindow extends JFrame {
     private final JTextField name = new JTextField(18);
     private final DefaultListModel<String> players = new DefaultListModel<>();
     private final JLabel status = new JLabel("Enter a game ID and your name.");
+    private final JLabel serverInUse = new JLabel();
     private final JButton register = new JButton("Register");
     private final JButton cancel = new JButton("Cancel");
     private final JButton start = new JButton("Start");
@@ -44,7 +45,7 @@ final class LobbyWindow extends JFrame {
         this.http = http;
         this.registration = registration;
         callbacks = new CallbackServer(port, () -> session);
-        callbackUrl = "http://" + (host.contains(":") ? "[" + host + "]" : host) + ":" + callbacks.port();
+        callbackUrl = LocalAddress.callbackUrl(host, callbacks.port());
         var fields = new JPanel(new GridLayout(2, 2, 8, 8));
         fields.add(new JLabel("Game ID"));
         fields.add(gameId);
@@ -58,14 +59,18 @@ final class LobbyWindow extends JFrame {
         var bottom = new JPanel(new BorderLayout(8, 8));
         bottom.add(buttons, BorderLayout.NORTH);
         bottom.add(status, BorderLayout.CENTER);
-        bottom.add(new JLabel("Callback: " + callbackUrl), BorderLayout.SOUTH);
+        var addresses = new JPanel(new GridLayout(3, 1, 4, 4));
+        addresses.add(new JLabel("Servers: " + String.join(", ", registration.servers())));
+        addresses.add(serverInUse);
+        addresses.add(new JLabel("Callback: " + callbackUrl));
+        bottom.add(addresses, BorderLayout.SOUTH);
         var content = new JPanel(new BorderLayout(10, 10));
         content.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
         content.add(fields, BorderLayout.NORTH);
         content.add(new JScrollPane(new JList<>(players)), BorderLayout.CENTER);
         content.add(bottom, BorderLayout.SOUTH);
         setContentPane(content);
-        setSize(570, 360);
+        setSize(570, 420);
         setLocationByPlatform(true);
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
         addWindowListener(new WindowAdapter() {
@@ -80,6 +85,7 @@ final class LobbyWindow extends JFrame {
         showGame.addActionListener(event -> session.showWindow());
         polling = new Timer(2000, event -> tick());
         polling.start();
+        showServerInUse();
         refreshButtons();
     }
 
@@ -137,6 +143,7 @@ final class LobbyWindow extends JFrame {
     private void complete(GameSession current, String action, Object result, Exception error) {
         if (closing || current != session) return;
         busy = false;
+        showServerInUse();
         if (error != null) {
             LOG.log(Level.WARNING, "Lobby request failed", error);
             status.setText(error.getMessage());
@@ -174,6 +181,11 @@ final class LobbyWindow extends JFrame {
     private void showPlayers(List<PlayerInfo> roster) {
         players.clear();
         roster.forEach(player -> players.addElement(player.name()));
+    }
+
+    /** Shows which registration server answered last. */
+    private void showServerInUse() {
+        serverInUse.setText("Using server: " + registration.currentServer());
     }
 
     /** Enables controls for the current lobby state. */

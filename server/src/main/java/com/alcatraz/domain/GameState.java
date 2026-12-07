@@ -29,13 +29,13 @@ public record GameState(String gameId, GameStatus status, List<RegisteredPlayer>
     }
 
     /**
-     * Finds a player by exact name, or returns null.
+     * Finds a player by name, ignoring case, or returns null. Names are unique regardless of case.
      *
      * @param name player name
      * @return matching player, or null if absent
      */
     public RegisteredPlayer player(String name) {
-        return players.stream().filter(p -> p.name().equals(name)).findFirst().orElse(null);
+        return players.stream().filter(p -> p.name().equalsIgnoreCase(name)).findFirst().orElse(null);
     }
 
     /**
@@ -57,7 +57,7 @@ public record GameState(String gameId, GameStatus status, List<RegisteredPlayer>
      * @return game copy with the player removed
      */
     public GameState remove(String name) {
-        return new GameState(gameId, status, players.stream().filter(p -> !p.name().equals(name)).toList());
+        return new GameState(gameId, status, players.stream().filter(p -> !p.name().equalsIgnoreCase(name)).toList());
     }
 
     /**

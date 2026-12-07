@@ -15,7 +15,8 @@ Keep a configured list of registration server URLs. Fail over on network errors,
 timeouts and 503. Use an HTTP timeout longer than the server cluster timeout (12 s
 by default). Read the token from the registration Authorization response header,
 including retries; send it in the same request header for cancel/start.
-RegisterResponse contains only players. Names are trimmed and case-sensitive.
+RegisterResponse contains only players. Names are trimmed and unique regardless of case;
+retries repeat the exact spelling.
 
 Poll GET for status. Both STARTED status and /gameStarted may initialize the game.
 For polling, find the local player using the registered name and normalized URL.
@@ -70,6 +71,15 @@ and log it. Retry **only network errors, timeouts and 5xx**. A 200 acknowledges
 an applied, buffered or duplicate move. Do not treat 3xx as acknowledgement or
 retry it indefinitely; log/drop the unexpected response. This move policy is
 distinct from the server's start-callback retries.
+
+Address changes: every 3 s the client checks that its advertised callback host is
+still assigned to a local interface. If not, it finds the local address routed
+towards a peer and queues POST /address with
+AddressPayload(String gameId, int playerId, String callbackUrl, long version)
+ahead of waiting messages for every peer. Receivers answer 503 until initialized
+(so it is retried), ignore versions they have already seen, and read the
+peer's URL on every delivery attempt. A non-200 answer from an address that has
+since been replaced is retried rather than dropped.
 
 Display whose move is awaited. Deliver queued moves after reconnection and resume
 in sequence. Permanent client crash/shutdown recovery, anti-cheat, persistence

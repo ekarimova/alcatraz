@@ -80,7 +80,9 @@ java -jar client/target/client-1.jar --callback-port=9002
 
 Enter the same game ID and different names, then Register. The lobby polls the
 player list. Cancel removes a waiting registration; Start is enabled with at
-least two players. Each process opens its own Alcatraz window. The window title
+least two players. The lobby shows the configured servers, the server that
+answered last (the current primary) and the client's own callback address.
+Each process opens its own Alcatraz window. The window title
 and lobby show whose turn is awaited. Closing the game window hides it; Show game
 reopens it. Cancel before exiting a waiting lobby. Exiting an active client ends
 that player's process; crash/restart recovery is outside scope.
@@ -112,6 +114,14 @@ timeout. A 4xx or unexpected response is logged and dropped for that recipient.
 Early and out-of-order moves wait for initialization or missing predecessors.
 For a cable-pull demo, temporarily disconnect one client, make available moves,
 then reconnect it and verify the queued moves arrive and play resumes.
+
+If a client's LAN address changes during a game (for example a new DHCP lease
+after reconnecting), the client notices within about three seconds and sends
+`POST /address` to every peer. Peers redirect queued and future moves to the
+new address; a version number discards stale announcements. The callback port
+must stay the same, so use an explicit `--callback-port`. Address watching is
+skipped for loopback callback hosts and for hosts that were never assigned to
+the machine.
 
 ## Local and LAN deployment
 
@@ -155,7 +165,7 @@ values using Spring Boot command-line arguments or environment variables.
 | alcatraz.cluster.timeout-ms (RPC and state transfer) | 12000 |
 | alcatraz.notification.http-timeout-ms (connect and response) | 3000 |
 | alcatraz.notification.retry-ms | 2000 |
-| alcatraz.notification.window-ms | 60000 |
+| alcatraz.notification.window-ms | 600000 (10 min) |
 
 Keep the cluster timeout more than 3500 ms above the failure timeout. This allows
 two fixed 1-second heartbeat intervals and 1500 ms for suspicion verification.
@@ -177,8 +187,11 @@ player lists or JSON response bodies.
 
 Cancel/start require `Authorization: Bearer <token>` in the request header.
 An identical registration retry returns the same token in the response header,
-including after start. Match the trimmed, **case-sensitive** name and normalized
-callback URL: Alice and alice are different players. Names contain 1–20 characters
+including after start. A retry must repeat the trimmed name with the same spelling
+and the same normalized callback URL. Names are unique **regardless of case**: while
+Alice is registered, alice or ALICE gets 409, and the displayed name keeps the
+original spelling. Cancel finds the player regardless of case; the token decides.
+Names contain 1–20 characters
 after trimming. Game IDs have no application-level format restriction; use a single
 URL path segment and URL-encode it when needed. Unknown games return “Game not found”
 for status/start; registration creates them. Callback URLs are absolute
@@ -261,7 +274,7 @@ never received were not acknowledged to the caller, which must retry. All state
 is in memory: stopping both servers loses the registry.
 
 Start callbacks run outside the request path. Failed recipients are retried every
-two seconds for up to 60 seconds, with bounded HTTP timeouts. Promotion schedules
+two seconds for up to 10 minutes, with bounded HTTP timeouts. Promotion schedules
 all started games again. Clients must ignore duplicate starts and poll GET as a fallback.
 
 ## Changes compared to the original design
@@ -275,3 +288,16 @@ has intentionally not been edited.
 - **Replication versions:** each change has a monotonic version; gaps trigger
   full state transfer and uncertain outcomes are reconciled before acknowledgement.
 - **TCP/TCPPING:** configurable static hosts replace reliance on UDP multicast.
+- **Case-insensitive names:** names are unique regardless of case so that players
+  stay uniquely identifiable; the original spelling is displayed.
+- **New client endpoint `POST /address`:**
+  `AddressPayload(String gameId, int playerId, String callbackUrl, long version)`.
+  A client whose LAN address changes mid-game announces its new callback URL to
+  all peers, which redirect queued and future moves. Higher versions win; the
+  receiver answers 503 until initialized so the announcement is retried.
+- **Moves to a replaced address:** a non-200 answer from a peer address that has
+  since been replaced is retried at the new address instead of being dropped.
+- **Start notification window:** the primary retries `/gameStarted` for 10 minutes
+  (previously 60 seconds); clients still poll GET as a fallback.
+- **Lobby display:** shows the configured servers, the server currently in use
+  (the primary) and the client's own callback address.

@@ -13,4 +13,6 @@ public final class Messages {
     public record GameStartedPayload(String gameId, int yourPlayerId, List<PlayerInfo> players) {}
     public record MovePayload(String gameId, int sequenceNumber, int playerId, int prisonerId,
                               int rowOrCol, int row, int col) {}
+    /** Announces a player's new callback address after a LAN address change; higher versions win. */
+    public record AddressPayload(String gameId, int playerId, String callbackUrl, long version) {}
 }

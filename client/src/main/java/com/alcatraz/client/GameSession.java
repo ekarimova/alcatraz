@@ -5,7 +5,9 @@ import com.alcatraz.client.Messages.*;
 import javax.swing.*;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.net.URI;
 import java.util.*;
+import java.util.concurrent.*;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -13,6 +15,7 @@ import java.util.logging.Logger;
 /** Owns one game's state on the Swing event thread. */
 final class GameSession implements MoveListener, AutoCloseable {
     private static final Logger LOG = Logger.getLogger(GameSession.class.getName());
+    private static final long ADDRESS_CHECK_SECONDS = 3;
     final String gameId;
     final String name;
     final String callbackUrl;
@@ -26,6 +29,9 @@ final class GameSession implements MoveListener, AutoCloseable {
     private int localId;
     private boolean finished;
     private boolean halted;
+    private volatile String advertisedUrl;
+    private long addressVersion;
+    private ScheduledExecutorService addressWatch;
 
     /**
      * Prepares a session before registration so early callbacks can be buffered.
@@ -41,6 +47,7 @@ final class GameSession implements MoveListener, AutoCloseable {
         this.gameId = gameId;
         this.name = name;
         this.callbackUrl = callbackUrl;
+        advertisedUrl = callbackUrl;
         this.http = http;
         this.status = status;
         this.started = started;
@@ -79,6 +86,7 @@ final class GameSession implements MoveListener, AutoCloseable {
         players.forEach(player -> board.getPlayer(player.id()).setName(player.name()));
         board.addMoveListener(this);
         sender = new MoveSender(http, players, localId);
+        watchAddress();
         board.getWindow().setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
         board.getWindow().addWindowListener(new WindowAdapter() {
             @Override
@@ -105,6 +113,61 @@ final class GameSession implements MoveListener, AutoCloseable {
                 .findFirst().orElseThrow(() -> new RequestException(409, "Local player is absent from the roster"));
         if (local.id() == null) throw new RequestException(400, "Started player has no ID");
         initialize(new GameStartedPayload(gameId, local.id(), state.players()));
+    }
+
+    /**
+     * Applies a peer's address announcement so queued and future moves reach its new address.
+     * @param address peer's new callback address
+     */
+    void receiveAddress(AddressPayload address) {
+        if (address == null || !gameId.equals(address.gameId())) throw new RequestException(404, "Game not found");
+        // Retried by the peer until this client knows the roster.
+        if (!initialized()) throw new RequestException(503, "Game not started yet");
+        if (address.playerId() < 0 || address.playerId() >= players.size() || address.playerId() == localId
+                || address.callbackUrl() == null
+                || !ClientHttp.baseUrl(address.callbackUrl()).equals(address.callbackUrl())) {
+            throw new RequestException(400, "Invalid address update");
+        }
+        sender.updatePeer(address.playerId(), address.callbackUrl(), address.version());
+    }
+
+    /**
+     * Periodically checks that the advertised callback address still belongs to this machine.
+     * Skipped for loopback and for addresses that were never local (e.g. explicit forwarding).
+     */
+    private void watchAddress() {
+        String host = URI.create(advertisedUrl).getHost();
+        if (host == null || LocalAddress.isLoopback(host) || !LocalAddress.isAssigned(host)) return;
+        addressWatch = Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().factory());
+        addressWatch.scheduleWithFixedDelay(this::checkAddress, ADDRESS_CHECK_SECONDS, ADDRESS_CHECK_SECONDS,
+                TimeUnit.SECONDS);
+    }
+
+    /** Runs on the watcher thread: finds a new local address after the old one disappeared. */
+    private void checkAddress() {
+        var current = URI.create(advertisedUrl);
+        if (LocalAddress.isAssigned(current.getHost())) return;
+        for (String peer : sender.peerUrls()) {
+            String local = LocalAddress.toward(peer);
+            if (local != null && LocalAddress.isAssigned(local)) {
+                String url = LocalAddress.callbackUrl(local, current.getPort());
+                if (!url.equals(advertisedUrl)) SwingUtilities.invokeLater(() -> announceAddress(url));
+                return;
+            }
+        }
+        LOG.fine("No network route yet; keeping " + advertisedUrl);
+    }
+
+    /**
+     * Advertises a new local callback address to all peers.
+     * @param url new local base URL
+     */
+    private void announceAddress(String url) {
+        if (url.equals(advertisedUrl) || sender == null) return;
+        advertisedUrl = url;
+        sender.announce(new AddressPayload(gameId, localId, url, ++addressVersion));
+        LOG.info("Local address changed; announcing " + url);
+        status.accept("Network address changed to " + url + "; informing other players.");
     }
 
     /**
@@ -194,6 +257,7 @@ final class GameSession implements MoveListener, AutoCloseable {
     /** Stops outgoing delivery and disposes the game window. */
     @Override
     public void close() {
+        if (addressWatch != null) addressWatch.shutdownNow();
         if (sender != null) sender.close();
         if (board != null) board.disposeWindow();
     }
